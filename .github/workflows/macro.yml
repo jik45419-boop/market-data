@@ -45,3 +45,14 @@ jobs:
       - run: pip install -r requirements.txt -r requirements-macro.txt
       - name: 抓數據並上傳到 Drive
         run: python macro_job.py
+      # 完整資料庫也放一份到「執行附件」（保留 3 天）：公開倉庫的附件任何登入 GitHub 的人都能下載；
+      # 內容全是公開來源的經濟與市場資料（不含新聞、不含任何持股或策略設定）。用來讓 Claude 下載後直接查資料、核對內容
+      - name: 上傳資料庫附件（保留 3 天）
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: macro-db
+          path: data/macro.db.gz
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: ignore
