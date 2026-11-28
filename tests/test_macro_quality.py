@@ -105,4 +105,28 @@ assert macro.quarter_ends_cur("2026-10-01") == ["2026-12-31"]
 # 12 中證指數公司的列：週末、休市日要去掉
 cs = pd.DataFrame({"日期": ["2005-01-01", "2005-01-04", "2018-06-18", "2018-06-19"], "收盘": [1, 2, 3, 4]})
 assert macro.trading_only(cs, "日期", ["2005-01-04", "2018-06-19"])["收盘"].tolist() == [2, 4]
+# 13 深交所最新一天的基金代碼帶空格：去掉；來源沒資料丟 KeyError 也當成空的；etf_flows 讀到舊的帶空格資料也能對上
+rows = macro.szse_rows([{"size_date": "2026-11-27", "fund_code": "159915  ", "security_short_name": "创业板ETF ", "current_size": "5,774,745.49"}])
+assert rows[0]["基金代码"] == "159915" and rows[0]["基金简称"] == "创业板ETF" and abs(rows[0]["基金份额"] - 5774745.49e4) < 1, rows
+
+
+def _src2(y):
+    if int(y) < 2013:
+        raise KeyError("no columns")
+    return pd.DataFrame({"日期": [f"{y}-06-01"], "v": [1]})
+
+
+macro.run_periodic(con, ("t_key", "測試", "分類", "來源", ("year", "2011", _src2, 1), ""))
+assert {"2011", "2012"} <= {r[0] for r in con.execute("select period from _progress where id='t_key'")}
+macro.today = lambda: date(2026, 11, 28)
+macro.trade_days = lambda start: ["2024-11-26", "2024-11-27"]
+c3 = sqlite3.connect(tmp / "etf2.db")
+c3.execute("create table etf_shares_szse(日期 text, 基金代码 text, 基金份额 real)")
+c3.executemany("insert into etf_shares_szse values(?,?,?)", [("2024-11-26", "159915", 100e8), ("2024-11-27", "159915  ", 110e8)])
+c3.execute("create table etf_premium(日期 text, 基金代码 text, 品種 text, 单位净值 real)")
+c3.executemany("insert into etf_premium values(?,?,?,?)", [("2024-11-26", "159915", "x", 2.0), ("2024-11-27", "159915", "x", 2.0)])
+c3.commit(); c3.close()
+macro.DB = tmp / "etf2.db"
+f2 = macro.etf_flows().set_index("日期")
+assert f2.loc["2024-11-27", "估算净申购(亿元)"] == 20.0, f2
 print("資料品質測試通過")
