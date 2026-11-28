@@ -387,6 +387,12 @@ def szse_size(code, start, end):
     return rows
 
 
+def szse_rows(rows):
+    """深交所回傳的列 → 我們的欄位。最新一天的基金代碼後面會帶空格（'159915  '），一律去掉，否則會被當成另一檔基金"""
+    return [{"日期": r["size_date"], "基金代码": str(r["fund_code"]).strip(), "基金简称": str(r["security_short_name"]).strip(),
+             "基金份额": float(str(r["current_size"]).replace(",", "")) * 1e4} for r in rows]
+
+
 def quarter_window(qend, now=None):
     """季末日 → (該季第一天, 查詢截止日)；當季還沒結束時截止日是今天"""
     y, mo = int(qend[:4]), int(qend[5:7])
@@ -399,9 +405,7 @@ def szse_etf_quarter(qend):
     qstart, qstop = quarter_window(qend)
     out = []
     for code in szse_top_etfs():
-        for r in szse_size(code, qstart, qstop):
-            out.append({"日期": r["size_date"], "基金代码": r["fund_code"], "基金简称": r["security_short_name"],
-                        "基金份额": float(str(r["current_size"]).replace(",", "")) * 1e4})
+        out += szse_rows(szse_size(code, qstart, qstop))
         time.sleep(0.3)
     return pd.DataFrame(out)
 
@@ -687,7 +691,7 @@ def etf_flows():
     if not sh or nav is None:
         raise RuntimeError("還沒有 ETF 份額或淨值資料")
     sh = pd.concat(sh, ignore_index=True)
-    sh["基金代码"] = sh["基金代码"].astype(str)
+    sh["基金代码"] = sh["基金代码"].astype(str).str.strip()
     sh = sh[sh["基金代码"].isin([c for c, _ in KEY_ETFS])].drop_duplicates(["基金代码", "日期"]).sort_values(["基金代码", "日期"])
     d = sh.merge(nav, on=["日期", "基金代码"], how="left")
     cal = {dd: i for i, dd in enumerate(trade_days("2004-01-01"))}
@@ -1104,6 +1108,9 @@ def write_full(con, sid, df):
 def write_period(con, sid, period, df):
     """逐期數據：先刪這一期舊的，再寫入；新欄位自動補上"""
     df = _drop_dup_cols(_clean(df))
+    for c in df.columns:                       # 文字欄去頭尾空白（來源偶爾在代碼後面帶空格）
+        if df[c].dtype == object:
+            df[c] = df[c].map(lambda v: v.strip() if isinstance(v, str) else v)
     df.insert(0, "_期", period)
     exists = con.execute("select 1 from sqlite_master where type='table' and name=?", (sid,)).fetchone()
     if exists:
@@ -1242,7 +1249,7 @@ def run_periodic(con, ds):
         try:
             try:
                 df = fn(p)
-            except TypeError:       # akshare 遇到「這一期來源沒有資料」會丟 TypeError（例如 2005～2009 年的解禁），當作空的
+            except (TypeError, KeyError):   # akshare 遇到「這一期來源沒有資料」會丟 TypeError／KeyError（例如 2005～2009 年的解禁、2012 年前的基金行業配置），當作空的
                 df = None
             rows = 0 if df is None else len(df)
             if rows:
@@ -1265,7 +1272,7 @@ def run_periodic(con, ds):
     extra = f"；還有 {left} 期沒抓，下次繼續" if left else ""
     mark(con, sid, name, cat, src, f"逐{ {'quarter': '季', 'day': '日', 'year': '年', 'month': '月', 'mstart': '月', 'quarter+': '季'}[unit] }", note + extra if note else extra.lstrip("；"),
          n_fail == 0, err)
-    log(f"{'✓' if n_fail == 0 else '△'} {sid} {name}：本次 {n_ok} 期成功、{n_fail} 期失敗{extra}")
+    log(f"{'✓' if n_fail == 0 else '△'} {sid} {name}：本次 {n_ok} 期成功、{n_fail} 期失敗{extra}" + (f"；最後一個錯誤 {err}" if n_fail else ""))
     return n_fail == 0
 
 
