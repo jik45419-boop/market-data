@@ -476,7 +476,7 @@ def cb_rate_changes():
             out.append({"日期": d1, "央行": CB_AREAS.get(area, area), "代码": area, "调整前%": v0,
                         "调整后%": v1, "幅度(基点)": bp, "方向": "升息" if bp > 0 else "降息"})
     ch = pd.DataFrame(out).sort_values(["日期", "代码"]).reset_index(drop=True)
-    try:                      # 市場反應：用前面抓到的指數日線
+    if True:                  # 市場反應：用前面抓到的指數日線（抓不到就丟錯，保留上次的結果）
         con = sqlite3.connect(str(DB))
         for name, sql in (("上证", "select 期間 d, close c from cn_index_daily where 品種='上证指数' order by 期間"),
                           ("标普500", "select 期間 d, close c from global_index where 品種='标普500' order by 期間")):
@@ -490,8 +490,6 @@ def cb_rate_changes():
                 r.append(round((closes[j] / closes[i - 1] - 1) * 100, 2) if 0 < i and j < len(days) else None)
             ch[f"{name}之后20日%"] = r
         con.close()
-    except Exception:  # noqa: BLE001
-        pass
     return ch
 
 
@@ -931,12 +929,29 @@ DATASETS = [
     ("index_changes", "指数成分股调入／调出纪录（沪深300、中证500、上证50）", "国家队社保", "由每月成分股快照计算",
         lambda: index_changes(), "生效日取 BaoStock 的成分更新日；被动资金会在生效日前后被迫买卖"),
     # ---------------- 12 政策與大事件（放最後：要用上面抓到的上證指數計算市場反應）
+    ("daily_panel", "日资料合并宽表（一天一列、约 100 个指标，对齐 A 股交易日；欧美收盘已往后挪一天；月季资料依公布日沿用）", "日资料合并",
+        "由本库其他日资料表合并（panel.py）", lambda: panel_df(),
+        "回测用：每个值都是当天 A 股收盘后已经能知道的数字；已併入的日资料原表会被删除（说明见 daily_panel_cols）"),
     ("events", "历年重要政策与大事件（含上证当天及之后 5/20/60 日涨跌）", "政策事件", "人工整理 events.csv", lambda: events_table(),
         "可直接編輯 events.csv 增補；漲跌以事件前一交易日收盤為基準"),
 ]
 
 
 EVENTS_CSV = Path(__file__).resolve().parent / "events.csv"
+
+
+_RUN_CON = None
+
+
+def panel_df():
+    """日資料合併寬表：從本庫現有的日資料表建；這次抓失敗的來源保留上次的那一欄"""
+    import panel
+    con = _RUN_CON or sqlite3.connect(str(DB))
+    old = pd.read_sql("select * from daily_panel", con) if panel._has(con, "daily_panel") else None
+    df = panel.build_panel(con, old=old)
+    panel.columns_doc().to_sql("daily_panel_cols", con, index=False, if_exists="replace")
+    con.commit()
+    return df
 
 
 def events_table():
@@ -948,6 +963,8 @@ def events_table():
         con.close()
     except Exception:  # noqa: BLE001
         px = pd.DataFrame(columns=["d", "close"])
+    if not len(px):          # 指數日線這次沒抓到：丟錯讓這張表保留上次的結果（不要寫成沒有市場反應欄位的版本）
+        raise RuntimeError("沒有上證指數日線，保留上次的大事件表")
     if len(px):
         px["close"] = px["close"].astype(float)
         days, closes = list(px["d"]), list(px["close"])
@@ -1276,13 +1293,14 @@ def run_periodic(con, ds):
     return n_fail == 0
 
 
-POST_IDS = {"index_changes", "etf_flows"}
+POST_IDS = {"index_changes", "etf_flows", "cb_rate_changes", "daily_panel"}
 
 
 def run(only=None, budget_min=BUDGET_MIN, db=DB):
-    global _deadline
+    global _deadline, _RUN_CON
     _deadline = time.monotonic() + budget_min * 60
     con = open_db(db)
+    _RUN_CON = con
     ok = bad = 0
     sel = [d for d in DATASETS if not only or d[0] in only]
     post = [d for d in sel if d[0] in POST_IDS]                 # 要用到逐期數據的，最後才算
@@ -1297,6 +1315,11 @@ def run(only=None, budget_min=BUDGET_MIN, db=DB):
         ok, bad = (ok + 1, bad) if run_periodic(con, d) else (ok, bad + 1)
     for d in post:
         ok, bad = (ok + 1, bad) if run_full(con, d) else (ok, bad + 1)
+    if only is None:          # 整份跑完才刪：面板建成功之後，已併入的日資料表就不留了（下次執行會重新抓）
+        import panel
+        r = con.execute("select last_error from _datasets where id='daily_panel'").fetchone()
+        if r and r[0] is None and panel._has(con, "daily_panel"):
+            log(f"日資料合併寬表完成，刪除已併入的 {panel.drop_merged(con)} 張日資料表")
     con.execute("vacuum")
     con.close()
     return ok, bad
@@ -1309,6 +1332,7 @@ def export(db, outdir, max_rows=300_000):
     con = sqlite3.connect(str(db))
     meta = pd.read_sql("select * from _datasets", con)
     order = {d[0]: i for i, d in enumerate(DATASETS)}
+    order["daily_panel"] = -1                       # 合併寬表放 Excel 第一頁
     meta["_o"] = meta["id"].map(order).fillna(999)
     meta = meta.sort_values("_o").drop(columns="_o")
     toc = meta.rename(columns={"id": "表名", "name": "数据", "category": "分类", "source": "来源", "kind": "方式",
@@ -1321,6 +1345,8 @@ def export(db, outdir, max_rows=300_000):
     with pd.ExcelWriter(path, engine="openpyxl") as xw:
         toc.to_excel(xw, sheet_name="目录", index=False)
         fred_names.to_excel(xw, sheet_name="FRED代码对照", index=False)
+        if con.execute("select 1 from sqlite_master where type='table' and name='daily_panel_cols'").fetchone():
+            pd.read_sql("select * from daily_panel_cols", con).to_excel(xw, sheet_name="面板欄位說明", index=False)
         for i, r in meta.iterrows():
             sid = r["id"]
             if not con.execute("select 1 from sqlite_master where type='table' and name=?", (sid,)).fetchone():
