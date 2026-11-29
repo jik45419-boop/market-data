@@ -7,6 +7,7 @@ from pathlib import Path
 
 import breadth
 import news_sentiment
+import policy_news
 import macro
 from common import gunzip_file, gzip_file, notice
 from store import get_store
@@ -28,6 +29,22 @@ def main():
         print("Drive 上還沒有 macro.db，從頭抓", flush=True)
 
     only = {x for x in os.environ.get("ONLY", "").split(",") if x.strip()} or None
+
+    # 政府網站的政策新聞：先抓，這樣後面合併寬表當天就有最新的每日則數。每個來源各自獨立，失敗只記在 _datasets.last_error
+    if not only or "policy_news" in only:
+        con = macro.open_db(DB)
+        name = "政府网站股市政策新闻（国务院、证监会、人民银行、财政部、发改委、外管局）"
+        try:
+            res = policy_news.update(con, log=macro.log)
+            failed = {k: v[2] for k, v in res.items() if v[2]}
+            macro.mark(con, "policy_news", name, "政策事件", "各政府网站", "逐则累积",
+                       "相关度 2＝直接谈资本市场、证券、上市公司，1＝货币财政税房地产外汇等，0＝其他；证监会要闻有 3 千多则历史，分批补",
+                       not failed, "；".join(f"{k}：{e}" for k, e in failed.items()) or None)
+        except Exception as e:  # noqa: BLE001
+            macro.mark(con, "policy_news", name, "政策事件", "各政府网站", "逐则累积", "", False, f"{type(e).__name__}: {str(e)[:200]}")
+            macro.log(f"政策新聞失敗：{type(e).__name__} {e}")
+        con.close()
+
     ok, bad = macro.run(only, budget_min=float(os.environ.get("BUDGET_MIN", "300")))
 
     # 市場寬度：用同一個 Drive 資料夾裡的 A 股日線數據包計算（第一次要下載全部數據包，之後只讀最近 15 個月）

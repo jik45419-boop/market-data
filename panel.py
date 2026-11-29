@@ -21,9 +21,9 @@ STALE_DAYS = 4             # 「落後欄位數」：日資料最新一筆距今
 
 
 def S(name, table, val, mode="cn", lag=0, where=None, scale=1.0, maxage=MAX_AGE, date="期間", note="",
-      fn=None, cols=None, codes=None):
+      fn=None, cols=None, codes=None, agg=None):
     return dict(name=name, table=table, val=val, mode=mode, lag=lag, where=where or {}, scale=scale, maxage=maxage,
-                date=date, note=note, fn=fn, cols=cols, codes=codes)
+                date=date, note=note, fn=fn, cols=cols, codes=codes, agg=agg)
 
 
 def _idx(n):
@@ -101,6 +101,11 @@ SPECS = (
     + [S("VIX", "vix", "CLOSE", mode="us"), S("逆回购余额(亿美元)", "us_rrp", "接受金额(亿美元)", mode="us"),
        S("TGA余额(亿美元)", "us_tga", "TGA余额(百万美元)", mode="us", lag=1, scale=0.01, note="隔天傍晚才公布"),
        S("联准会持有证券(亿美元)", "us_fed_soma", "合计(亿美元)", mode="us", lag=1, note="每週三的数字，週四公布")]
+    # ---- 政府網站的政策新聞數（週末、休市日的新聞算進下一個交易日；沒有新聞的日子是 0，不是沿用前一天）
+    + [S("政策新闻数", "policy_news", None, cols=["相关度"], fn=lambda d: pd.Series(1.0, index=d.index), agg="count",
+         maxage=None, note="国务院、证监会、人行、财政部、发改委、外管局当天发布的新闻则数"),
+       S("高相关政策新闻数", "policy_news", None, cols=["相关度"], fn=lambda d: (d["相关度"] == 2).astype(float), agg="count",
+         maxage=None, note="标题或摘要直接谈资本市场、证券、上市公司等")]
     # ---- 月、季資料（依「可用日」沿用到下一期）
     + [S(n, t, v, mode="avail", date="可用日", maxage=None, note="月／季资料，公布日起沿用") for n, t, v in MONTHLY]
     + [S(n, "us_macro", "数值", mode="avail", date="可用日", maxage=None, where={"指标": k}, note="月资料，公布日起沿用")
@@ -148,6 +153,8 @@ def _series(con, sp):
     v = sp["fn"](df) if sp["fn"] else df[sp["val"]]
     v = pd.to_numeric(v, errors="coerce") * sp["scale"]
     out = pd.DataFrame({"d": d, "v": v}).dropna()
+    if sp["agg"] == "count":             # 計數欄：同一天加總，之後在 build_panel 排進交易日
+        return out.groupby("d", as_index=False)["v"].sum().rename(columns={"d": "a"})[["a", "v"]]
     if t == "etf_flows":                 # 多檔基金：同一天加總
         out = out.groupby("d", as_index=False)["v"].sum(min_count=1).dropna()
     if out.empty:
@@ -177,6 +184,16 @@ def build_panel(con, specs=SPECS, old=None):
     cols, behind = {}, pd.Series(0, index=range(len(cal)))
     for sp in specs:
         s = _series(con, sp)
+        if s is not None and sp["agg"] == "count":
+            # 新聞日期落在週末、休市日的，算進下一個交易日；第一則新聞之前是「沒資料」（空），之後沒有新聞的日子是 0
+            pos = left["d"].searchsorted(s["a"], side="left")
+            v = pd.Series(0.0, index=range(len(cal)))
+            v[left["d"] < s["a"].min()] = float("nan")
+            for p_, x in zip(pos, s["v"]):
+                if p_ < len(cal):
+                    v.iloc[p_] += x
+            cols[sp["name"]] = v.values
+            continue
         if s is not None:
             m = pd.merge_asof(left, s.assign(a2=s["a"]), left_on="d", right_on="a", direction="backward")
             age = (m["d"] - m["a2"]).dt.days
