@@ -70,6 +70,13 @@ new2 = P.build_panel(con, sl, old=old2).set_index("期間")["滑動"]
 assert new2["2026-11-23"] == 10.0 and new2["2026-11-24"] == 20.0, new2.tolist()        # 來源已不涵蓋：保留舊值
 assert new2["2026-11-27"] == 50.5 and new2["2026-11-30"] == 60.0, new2.tolist()         # 來源涵蓋：用新值（11-27 修正為 50.5）
 
+# 7c 政策新聞數：週末的算進下一個交易日；沒有新聞的日子是 0；第一則新聞之前是空
+pd.DataFrame({"期間": ["2026-11-24", "2026-11-28", "2026-11-29", "2026-11-30"], "相关度": [2, 1, 2, 0]}).to_sql("policy_news", con, index=False)
+cnt = P.build_panel(con, [P.S("新闻数", "policy_news", None, cols=["相关度"], fn=lambda d: pd.Series(1.0, index=d.index), agg="count", maxage=None),
+                          P.S("高相关", "policy_news", None, cols=["相关度"], fn=lambda d: (d["相关度"] == 2).astype(float), agg="count", maxage=None)]).set_index("期間")
+assert pd.isna(cnt.loc["2026-11-23", "新闻数"]) and cnt.loc["2026-11-24", "新闻数"] == 1 and cnt.loc["2026-11-25", "新闻数"] == 0, cnt
+assert cnt.loc["2026-11-27", "新闻数"] == 0 and cnt.loc["2026-11-30", "新闻数"] == 3 and cnt.loc["2026-11-30", "高相关"] == 1, cnt   # 週六、日、一的 3 則都算 11-30
+
 # 8 刪掉已併入的表：只刪清單裡有的，也清掉 _datasets
 con.execute("create table qvix(x)"); con.execute("insert into _datasets values('qvix')"); con.execute("create table keep_me(x)")
 assert P.drop_merged(con, ("qvix", "not_there")) == 1 and not P._has(con, "qvix") and P._has(con, "keep_me")
