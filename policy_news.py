@@ -35,14 +35,35 @@ MID = ("货币政策", "降准", "降息", "利率", "LPR", "存款准备金", "
        "投资", "产业政策", "新质生产力", "科技创新", "化债", "地方债", "关税", "贸易", "外资", "对外开放", "国有企业", "国企改革")
 
 
-def relevance(title, summary=""):
+# 證監會要聞幾乎每則標題都有「證監會」「證券」，拿它們當關鍵字沒有鑑別力：這個來源不算這兩個詞，改用比較具體的詞；
+# 沒命中任何詞的（會見外賓、黨建活動）算 1（至少是證券監管機構的新聞）
+GENERIC_BY_SOURCE = {"证监会要闻": ("证监会", "证券")}
+EXTRA_BY_SOURCE = {"证监会要闻": ("答记者问", "新闻发言人", "查处", "处罚", "违法", "信息披露", "常务会议", "稳市场", "稳预期", "投资者", "上市")}
+
+
+def relevance(title, summary="", source=""):
     """(相關度 0／1／2, 命中的關鍵字)"""
     text = f"{title} {summary}"
-    hi = [k for k in HIGH if k in text]
+    skip = GENERIC_BY_SOURCE.get(source, ())
+    hi = [k for k in HIGH + EXTRA_BY_SOURCE.get(source, ()) if k in text and k not in skip]
     if hi:
         return 2, "、".join(hi[:6])
     mid = [k for k in MID if k in text]
-    return (1, "、".join(mid[:6])) if mid else (0, "")
+    if mid:
+        return 1, "、".join(mid[:6])
+    return (1, "") if source in GENERIC_BY_SOURCE else (0, "")
+
+
+def rescore(con):
+    """用目前的關鍵字重新評分所有已存的列（調整關鍵字後舊資料也跟著更新）；回傳有變動的則數"""
+    n = 0
+    for rid, src, t, sm, rel, kw in con.execute(f'select rowid, "来源", "标题", "摘要", "相关度", "关键词" from {TABLE}').fetchall():
+        r, k = relevance(t, sm or "", src)
+        if (r, k) != (rel, kw):
+            con.execute(f'update {TABLE} set "相关度"=?, "关键词"=? where rowid=?', (r, k, rid))
+            n += 1
+    con.commit()
+    return n
 
 
 # ---- 抓取小工具
@@ -137,7 +158,7 @@ def save(con, source, items, today):
     """新的網址才存（首次抓到日＝今天）；回傳新增幾則"""
     new = 0
     for it in items:
-        rel, kw = relevance(it["标题"], it.get("摘要", ""))
+        rel, kw = relevance(it["标题"], it.get("摘要", ""), source)
         cur = con.execute(f'insert or ignore into {TABLE} values(?,?,?,?,?,?,?,?)',
                           (it["日期"], source, it["标题"], rel, kw, it["网址"], it.get("摘要", ""), today))
         new += cur.rowcount
@@ -186,4 +207,7 @@ def update(con, log=print, fetch=get, max_csrc_pages=MAX_CSRC_PAGES, today=None)
     except Exception as e:  # noqa: BLE001
         res["证监会要闻"] = (0, 0, f"{type(e).__name__}: {str(e)[:120]}")
         log(f"  政策新聞 证监会要闻：失敗 {type(e).__name__} {str(e)[:100]}")
+    changed = rescore(con)
+    if changed:
+        log(f"  政策新聞：依目前關鍵字重新評分，{changed} 則相關度有變")
     return res

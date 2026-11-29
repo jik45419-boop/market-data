@@ -22,6 +22,16 @@ assert pn.relevance("亚太经合组织互联互通蓝图")[0] == 0
 assert pn.relevance("国务院办公厅关于促进政府投资基金高质量发展的指导意见")[0] == 1
 assert pn.relevance("私募投资基金监督管理条例")[0] == 2 and pn.relevance("沪深港通扩容")[0] == 2
 
+# 1b 證監會要聞：「證監會」「證券」不算（每則都有），改看具體的詞；其他來源照舊
+R = lambda t, src="证监会要闻": pn.relevance(t, "", src)[0]  # noqa: E731
+assert R("中国证监会有关部门负责人就近期稳市场稳预期相关工作答记者问") == 2 and R("中国证监会同意瓦楞原纸期货和期权注册") == 2
+assert R("吴清主席会见印度驻华大使魏嘉盟") == 1 and R("中国证监会在沪召开国际顾问委员会第23次会议") == 1
+assert R("国务院办公厅转发中国证监会等部门的通知", "国务院最新政策") == 2          # 其他來源：「證監會」仍算
+# 重新評分：舊資料跟著新關鍵字更新
+con0 = sqlite3.connect(":memory:"); pn.ensure(con0)
+con0.execute('insert into policy_news values(?,?,?,?,?,?,?,?)', ("2026-11-27", "证监会要闻", "中国证监会有关部门负责人答记者问", 1, "", "https://x/1", "", "2026-11-28"))
+assert pn.rescore(con0) == 1 and con0.execute('select 相关度 from policy_news').fetchone()[0] == 2 and pn.rescore(con0) == 0
+
 # 2 列表頁：相對網址補成完整、日期在附近、太短的標題與導覽連結不收
 page = '''<ul><li><a href="./202611/t20261127_4005566.htm" title="财政部：进一步支持资本市场稳定运行">财政部：进一步支持…</a><span>2026-11-27</span></li>
 <li><a href="/safe/2026/1127/28178.html">国家外汇管理局公布2026年10月我国国际收支数据</a> <em>2026.11.27</em></li>
