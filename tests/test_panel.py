@@ -59,6 +59,17 @@ con.execute("drop table global_index"); con.execute("drop table cn_index_daily")
 df2 = P.build_panel(con, specs, old=old).set_index("期間")
 assert list(df2.index) == cal and df2.loc["2026-11-30", "标普"] == 500 and df2.loc["2026-11-27", "上证"] == 5
 
+# 7b 來源視窗往前滑（早期日期掉出來源）：保留上次面板的值；來源仍涵蓋的日期用新值（可以修正舊值）
+con.execute("create table if not exists slide(期間 text, close real)")
+con.executemany("insert into slide values(?,?)", [("2026-11-25", 30.0), ("2026-11-26", 40.0), ("2026-11-27", 50.5), ("2026-11-30", 60.0)])
+con.execute("create table cn_index_daily(期間 text, 品種 text, close real)")
+con.executemany("insert into cn_index_daily values(?,?,?)", [(d, "上证指数", float(i)) for i, d in enumerate(cal)])
+sl = [P.S("滑動", "slide", "close")]
+old2 = pd.DataFrame({"期間": cal, "滑動": [10.0, 20.0, 30.0, 40.0, 50.0, 60.0]})      # 上次：來源涵蓋 11-23 起
+new2 = P.build_panel(con, sl, old=old2).set_index("期間")["滑動"]
+assert new2["2026-11-23"] == 10.0 and new2["2026-11-24"] == 20.0, new2.tolist()        # 來源已不涵蓋：保留舊值
+assert new2["2026-11-27"] == 50.5 and new2["2026-11-30"] == 60.0, new2.tolist()         # 來源涵蓋：用新值（11-27 修正為 50.5）
+
 # 8 刪掉已併入的表：只刪清單裡有的，也清掉 _datasets
 con.execute("create table qvix(x)"); con.execute("insert into _datasets values('qvix')"); con.execute("create table keep_me(x)")
 assert P.drop_merged(con, ("qvix", "not_there")) == 1 and not P._has(con, "qvix") and P._has(con, "keep_me")

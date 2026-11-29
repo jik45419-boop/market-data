@@ -184,6 +184,14 @@ def build_panel(con, specs=SPECS, old=None):
             if sp["maxage"] is not None:
                 v = v.where(age <= sp["maxage"])
                 behind = behind + ((age > STALE_DAYS) & v.notna()).astype(int)
+            v = pd.Series(v.values, index=cal)
+            if oldx is not None and sp["name"] in oldx.columns and v.notna().any():
+                # 來源只提供最近約十年（例如新浪期貨），視窗每天往前滑；原表已刪、面板是唯一的歷史，
+                # 所以「來源已經不涵蓋的更早日期」保留上次面板的值，不要跟著丟掉
+                first = v.first_valid_index()
+                early = [d for d in cal if d < first]
+                if early:
+                    v.loc[early] = oldx[sp["name"]].reindex(early).values
             cols[sp["name"]] = v.values
         elif oldx is not None and sp["name"] in oldx.columns:
             cols[sp["name"]] = oldx[sp["name"]].reindex(cal).values       # 這次來源抓失敗：保留上次那一欄
