@@ -875,7 +875,7 @@ DATASETS = [
     ("a_pb", "全 A 市净率", "估值情绪", "乐咕乐股", lambda: A().stock_a_all_pb(), "含历史分位"),
     ("index_pe", "主要指数市盈率（上证50、沪深300、中证500、中证1000 等）", "估值情绪", "乐咕乐股",
         lambda: concat_named([(n, (lambda n=n: A().stock_index_pe_lg(symbol=n))) for n in INDEX_PE]), ""),
-    ("equity_bond_spread", "股债利差（沪深300）", "估值情绪", "乐咕乐股", lambda: A().stock_ebs_lg(), ""),
+    ("equity_bond_spread", "股债利差（沪深300）", "估值情绪", "乐咕乐股", lambda: ebs_lg(), "来源 2026-12 拿掉了股债利差均线，改抓股息率利差"),
     ("buffett_index", "巴菲特指标（总市值／GDP）", "估值情绪", "乐咕乐股", lambda: A().stock_buffett_index_lg(), ""),
     ("dividend_yield", "A 股股息率", "估值情绪", "乐咕乐股", lambda: A().stock_a_gxl_lg(symbol="上证A股"), ""),
     ("below_net_asset", "破净股数量与占比", "估值情绪", "乐咕乐股", lambda: A().stock_a_below_net_asset_statistics(symbol="全部A股"), ""),
@@ -932,8 +932,6 @@ DATASETS = [
     ("index_changes", "指数成分股调入／调出纪录（沪深300、中证500、上证50）", "国家队社保", "由每月成分股快照计算",
         lambda: index_changes(), "生效日取 BaoStock 的成分更新日；被动资金会在生效日前后被迫买卖"),
     # ---------------- 12 政策與大事件（放最後：要用上面抓到的上證指數計算市場反應）
-    ("commodity_rank_dce", "大商所前 20 名会员持仓（每品种每日：多单、空单合计、净多单、多空比）", "衍生品", "大连商品交易所",
-        ("day", "2023-01-03", lambda d: positions.fetch_rank("dce", d), 2, 200), "铁矿石、豆粕、焦煤等；该站走 HTTP，开发环境连不到，GitHub 上才知道行不行"),
     ("commodity_rank_shfe", "上期所前 20 名会员持仓（每品种每日：多单、空单合计、净多单、多空比）", "衍生品", "上海期货交易所",
         ("day", "2023-01-03", lambda d: positions.fetch_rank("shfe", d), 2, 200), "金、银、铜、铝、螺纹钢等 22 个品种；原油 SC（能源中心）不在这个表"),
     ("commodity_rank_czce", "郑商所前 20 名会员持仓（每品种每日：多单、空单合计、净多单、多空比）", "衍生品", "郑州商品交易所",
@@ -965,6 +963,23 @@ EVENTS_CSV = Path(__file__).resolve().parent / "events.csv"
 
 
 _RUN_CON = None
+
+
+def ebs_lg():
+    """乐咕乐股 股债利差（沪深300）：akshare 的 stock_ebs_lg 還在選來源已經拿掉的「股债利差均线」欄位，所以自己抓、有什麼欄位存什麼"""
+    import inspect
+    m = inspect.getmodule(A().stock_ebs_lg)
+    base = "https://legulegu.com/stockdata/equity-bond-spread"
+    r = m.http.get("https://legulegu.com/api/stockdata/equity-bond-spread", params={"token": m.get_token_lg(), "code": "000300.SH"},
+                   **m.get_cookie_csrf(url=base))
+    d = pd.DataFrame(r.json()["data"])
+    ren = {"date": "日期", "close": "沪深300指数", "peSpread": "股债利差", "peSpreadAverage": "股债利差均线",
+           "dvSpread": "股息率利差", "dvTtmSpread": "股息率TTM利差"}
+    d = d.rename(columns=ren)
+    keep = [c for c in ren.values() if c in d.columns]
+    if "股债利差" not in keep:
+        raise RuntimeError(f"股债利差來源欄位又變了：{list(d.columns)}")
+    return d[keep]
 
 
 def btc_daily():
@@ -1338,6 +1353,8 @@ def run_periodic(con, ds):
             con.commit()
             n_ok += 1
         except Exception as e:  # noqa: BLE001
+            if unit == "day" and p >= today().isoformat():
+                continue                      # 今天的資料交易所通常還沒公布：不算失敗，下次再抓
             n_fail += 1
             err = f"{p}: {type(e).__name__}: {str(e)[:150]}"
             if n_fail >= 8 and n_ok == 0:
@@ -1385,6 +1402,18 @@ def run(only=None, budget_min=BUDGET_MIN, db=DB):
 
 
 # ======================================================================== 匯出 Excel
+_ILLEGAL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
+def _xl_clean(df):
+    """Excel 不接受的控制字元（例如業績預告原因文字裡的 \\x01）一律拿掉，否則整個匯出會崩潰"""
+    out = df.copy()
+    for c in out.columns:
+        if pd.api.types.is_object_dtype(out[c]) or pd.api.types.is_string_dtype(out[c]):
+            out[c] = out[c].map(lambda v: _ILLEGAL.sub("", v) if isinstance(v, str) else v)
+    return out
+
+
 def export(db, outdir, max_rows=300_000):
     outdir = Path(outdir)
     outdir.mkdir(parents=True, exist_ok=True)
@@ -1430,7 +1459,7 @@ def export(db, outdir, max_rows=300_000):
                     df = df.pivot_table(index="期間", columns="指标", values="数值")
                 df = df.reset_index()
             sheet = re.sub(r"[\[\]:*?/\\]", "", sid)[:31]
-            df.to_excel(xw, sheet_name=sheet, index=False)
+            _xl_clean(df).to_excel(xw, sheet_name=sheet, index=False)
             toc.loc[toc["表名"] == sid, "Excel 页"] = sheet
         toc.to_excel(xw, sheet_name="目录", index=False)
     con.close()
