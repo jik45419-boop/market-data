@@ -30,6 +30,8 @@ warnings.filterwarnings("ignore")
 import pandas as pd  # noqa: E402
 import requests  # noqa: E402
 
+import positions  # noqa: E402
+
 TZ = timezone(timedelta(hours=8))
 DATA = Path(os.environ.get("DATA_DIR", "data"))
 DB = DATA / "macro.db"
@@ -929,6 +931,14 @@ DATASETS = [
     ("index_changes", "指数成分股调入／调出纪录（沪深300、中证500、上证50）", "国家队社保", "由每月成分股快照计算",
         lambda: index_changes(), "生效日取 BaoStock 的成分更新日；被动资金会在生效日前后被迫买卖"),
     # ---------------- 12 政策與大事件（放最後：要用上面抓到的上證指數計算市場反應）
+    ("commodity_rank_shfe", "上期所前 20 名会员持仓（每品种每日：多单、空单合计、净多单、多空比）", "衍生品", "上海期货交易所",
+        ("day", "2023-01-03", lambda d: positions.fetch_rank("shfe", d), 2), "金、银、铜、铝、螺纹钢等 22 个品种；原油 SC（能源中心）不在这个表"),
+    ("commodity_rank_czce", "郑商所前 20 名会员持仓（每品种每日：多单、空单合计、净多单、多空比）", "衍生品", "郑州商品交易所",
+        ("day", "2023-01-03", lambda d: positions.fetch_rank("czce", d), 2), "PTA、甲醇、白糖、棉花、玻璃等 22 个品种"),
+    ("commodity_rank_dce", "大商所前 20 名会员持仓（每品种每日：多单、空单合计、净多单、多空比）", "衍生品", "大连商品交易所",
+        ("day", "2023-01-03", lambda d: positions.fetch_rank("dce", d), 2), "铁矿石、豆粕、焦煤等；该站走 HTTP，开发环境连不到，GitHub 上才知道行不行"),
+    ("cffex_summary", "股指期货前 20 名会员多空彙总（IF/IH/IC/IM 的多单、空单、净多单、多空比；中信、国泰君安等会员的净多单）", "衍生品",
+        "由 cffex_rank 计算", lambda: cffex_summary(), "只看得到进入前 20 名的会员；已排除「合计」列"),
     ("daily_panel", "日资料合并宽表（一天一列、约 100 个指标，对齐 A 股交易日；欧美收盘已往后挪一天；月季资料依公布日沿用）", "日资料合并",
         "由本库其他日资料表合并（panel.py）", lambda: panel_df(),
         "回测用：每个值都是当天 A 股收盘后已经能知道的数字；已併入的日资料原表会被删除（说明见 daily_panel_cols）"),
@@ -941,6 +951,17 @@ EVENTS_CSV = Path(__file__).resolve().parent / "events.csv"
 
 
 _RUN_CON = None
+
+
+def cffex_summary():
+    """股指期貨前 20 名會員多空彙總：由 cffex_rank（每個合約每個會員一列）算出每天一列的寬表"""
+    import positions
+    con = _RUN_CON or sqlite3.connect(str(DB))
+    d = pd.read_sql('select "_期", "variety", "rank", "long_party_name", "long_open_interest", "short_party_name", '
+                    '"short_open_interest" from cffex_rank', con)
+    if d.empty:
+        raise RuntimeError("cffex_rank 還沒有資料")
+    return positions.summarize_cffex(d)
 
 
 def panel_df():
@@ -1293,7 +1314,7 @@ def run_periodic(con, ds):
     return n_fail == 0
 
 
-POST_IDS = {"index_changes", "etf_flows", "cb_rate_changes", "daily_panel"}
+POST_IDS = {"index_changes", "etf_flows", "cb_rate_changes", "cffex_summary", "daily_panel"}
 
 
 def run(only=None, budget_min=BUDGET_MIN, db=DB):
