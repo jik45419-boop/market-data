@@ -101,6 +101,18 @@ SPECS = (
     + [S("VIX", "vix", "CLOSE", mode="us"), S("逆回购余额(亿美元)", "us_rrp", "接受金额(亿美元)", mode="us"),
        S("TGA余额(亿美元)", "us_tga", "TGA余额(百万美元)", mode="us", lag=1, scale=0.01, note="隔天傍晚才公布"),
        S("联准会持有证券(亿美元)", "us_fed_soma", "合计(亿美元)", mode="us", lag=1, note="每週三的数字，週四公布")]
+    # ---- 期貨會員多空持倉（前 20 名會員；交易所收盤後公布，當天可用）
+    + [S(f"股指期货_{v}{m}", "cffex_summary", f"股指期货_{v}{m}", maxage=10, note="前 20 名会员合计" if m != "多空比" else "多单合计÷空单合计")
+       for v in ("IF", "IH", "IC", "IM") for m in ("多单合计", "空单合计", "净多单", "多空比")]
+    + [S(f"股指期货_{p}净多单", "cffex_summary", f"股指期货_{p}净多单", note="四个品种合计；只算进入前 20 名的部分")
+       for p in ("中信期货", "国泰君安", "海通期货", "华泰期货", "银河期货")]
+    + [S(f"上期所_{v}{m}", "commodity_rank_shfe", m, date="_期", where={"品種": v}, note="前 20 名会员合计")
+       for v in ("AU", "AG", "CU", "AL", "RB") for m in ("净多单", "多空比")]
+    # CFTC：每週二的持倉，週五公布（北京時間週六凌晨）→ 往後加 4 天；來源常晚好幾週，超過 21 天沒更新就留空
+    + [S(n, t, c, lag=4, maxage=21, note="每週；投机＝非商业，商业＝套保")
+       for n, t, c in (("CFTC黄金投机净多", "cftc_commodity_nc", "黄金-净仓位"), ("CFTC原油投机净多", "cftc_commodity_nc", "纽约原油-净仓位"),
+                       ("CFTC白银投机净多", "cftc_commodity_nc", "白银-净仓位"), ("CFTC黄金商业净多", "cftc_commodity_c", "黄金-净仓位"),
+                       ("CFTC原油商业净多", "cftc_commodity_c", "纽约原油-净仓位"))]
     # ---- 政府網站的政策新聞數（週末、休市日的新聞算進下一個交易日；沒有新聞的日子是 0，不是沿用前一天）
     + [S("政策新闻数", "policy_news", None, cols=["相关度"], fn=lambda d: pd.Series(1.0, index=d.index), agg="count",
          maxage=None, note="国务院、证监会、人行、财政部、发改委、外管局当天发布的新闻则数"),
