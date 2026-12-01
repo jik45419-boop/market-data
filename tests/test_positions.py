@@ -82,4 +82,18 @@ df2 = P.build_panel(con, specs).set_index("期間")
 assert df2.loc["2026-11-27", "上期所_AU净多单"] == 50 and pd.isna(df2.loc["2026-11-25", "上期所_AU净多单"])
 # 11-24（週二）的 200 要到 11-28（週六）才公布 → 11-30（週一）才用得到；之前用 11-17 的 100（11-21 公布）
 assert df2.loc["2026-11-27", "CFTC黄金"] == 100 and df2.loc["2026-11-30", "CFTC黄金"] == 200, df2["CFTC黄金"].tolist()
+# 8 CFTC 官方年度檔：只留要的市場、算淨多、日期是週二；名稱對不上的忽略
+import cftc_official as cf  # noqa: E402
+raw = pd.DataFrame({"Market and Exchange Names": ["GOLD - COMMODITY EXCHANGE INC.", "MICRO GOLD - COMMODITY EXCHANGE INC.", "VIX FUTURES - CBOE FUTURES EXCHANGE"],
+                    "As of Date in Form YYYY-MM-DD": ["2026-11-24", "2026-11-24", "2026-11-24"], "Open Interest (All)": [373563, 5, 100],
+                    "Noncommercial Positions-Long (All)": [202707, 1, 10], "Noncommercial Positions-Short (All)": [45358, 1, 40],
+                    "Commercial Positions-Long (All)": [64935, 1, 50], "Commercial Positions-Short (All)": [245735, 1, 20]})
+o = cf.normalize(raw).set_index("品種")
+assert set(o.index) == {"黄金", "VIX"} and o.loc["黄金", "投机净多"] == 157349 and o.loc["黄金", "商业净多"] == -180800 and o.loc["VIX", "投机净多"] == -30
+assert cf.normalize(raw.iloc[[1]]) is None                       # 只有 MICRO GOLD：不算黃金
+for sp in P.SPECS:                                               # 面板用到的品種都在 CFTC 市場清單裡
+    if sp["table"] == "cftc_official":
+        assert sp["where"]["品種"] in cf.MARKETS and sp["val"] in o.columns, sp["name"]
+    if sp["table"] == "cffex_bond_rank":
+        assert sp["where"]["品種"] in pos.BOND_VARIETIES and sp["val"] in agg_cols, sp["name"]
 print(f"期貨持倉測試通過：面板共 {len(P.SPECS)} 個指標")

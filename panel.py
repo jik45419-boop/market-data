@@ -55,9 +55,9 @@ SPECS = (
     # ---- A 股指数
     [_idx(n) for n in ("上证指数", "深证成指", "沪深300", "上证50", "中证500", "中证1000", "创业板指", "科创50", "中证全指", "中证红利")]
     # ---- 市场寬度（自己用全市場日線算的）
-    + [S("全市场成交额(亿元)", "market_breadth", "成交额(亿元)"), S("上涨家数", "market_breadth", "上涨家数"),
-       S("下跌家数", "market_breadth", "下跌家数"), S("涨停家数", "market_breadth", "涨停家数"),
-       S("跌停家数", "market_breadth", "跌停家数"), S("站上20日线%", "market_breadth", "站上20日线%"),
+    + [S("沪深主板创业板成交额(亿元)", "market_breadth", "成交额(亿元)", note="不含科创板、北交所"), S("上涨家数", "market_breadth", "上涨家数", note="沪深主板＋创业板，不含科创板、北交所"),
+       S("下跌家数", "market_breadth", "下跌家数", note="沪深主板＋创业板，不含科创板、北交所"), S("涨停家数", "market_breadth", "涨停家数", note="沪深主板＋创业板，不含科创板、北交所"),
+       S("跌停家数", "market_breadth", "跌停家数", note="沪深主板＋创业板，不含科创板、北交所"), S("站上20日线%", "market_breadth", "站上20日线%"),
        S("站上60日线%", "market_breadth", "站上60日线%"), S("站上250日线%", "market_breadth", "站上250日线%"),
        S("60日新高家数", "market_breadth", "60日新高家数"), S("60日新低家数", "market_breadth", "60日新低家数"),
        S("250日新高家数", "market_breadth", "250日新高家数"), S("250日新低家数", "market_breadth", "250日新低家数"),
@@ -108,11 +108,18 @@ SPECS = (
        for p in ("中信期货", "国泰君安", "海通期货", "华泰期货", "银河期货")]
     + [S(f"上期所_{v}{m}", "commodity_rank_shfe", m, date="_期", where={"品種": v}, note="前 20 名会员合计")
        for v in ("AU", "AG", "CU", "AL", "RB") for m in ("净多单", "多空比")]
-    # CFTC：每週二的持倉，週五公布（北京時間週六凌晨）→ 往後加 4 天；來源常晚好幾週，超過 21 天沒更新就留空
-    + [S(n, t, c, lag=4, maxage=21, note="每週；投机＝非商业，商业＝套保")
-       for n, t, c in (("CFTC黄金投机净多", "cftc_commodity_nc", "黄金-净仓位"), ("CFTC原油投机净多", "cftc_commodity_nc", "纽约原油-净仓位"),
-                       ("CFTC白银投机净多", "cftc_commodity_nc", "白银-净仓位"), ("CFTC黄金商业净多", "cftc_commodity_c", "黄金-净仓位"),
-                       ("CFTC原油商业净多", "cftc_commodity_c", "纽约原油-净仓位"))]
+    # 國債期貨會員持倉（中金所，前 20 名）
+    + [S(f"国债期货_{v}{m}", "cffex_bond_rank", m, date="_期", where={"品種": v}, note="前 20 名会员合计")
+       for v in ("TS", "TF", "T", "TL") for m in ("净多单", "多空比")]
+    # CFTC 官方：每週二的持倉，週五公布（北京時間週六凌晨）→ 往後加 4 天；超過 21 天沒更新就留空
+    + [S(n, "cftc_official", c, date="日期", lag=4, maxage=21, where={"品種": k}, note="每周；投机＝非商业，商业＝套保")
+       for n, k, c in (("CFTC黄金投机净多", "黄金", "投机净多"), ("CFTC原油投机净多", "WTI原油", "投机净多"), ("CFTC白银投机净多", "白银", "投机净多"),
+                       ("CFTC铜投机净多", "铜", "投机净多"), ("CFTC黄金商业净多", "黄金", "商业净多"), ("CFTC原油商业净多", "WTI原油", "商业净多"),
+                       ("CFTC标普500投机净多", "标普500E-mini", "投机净多"), ("CFTC纳斯达克投机净多", "纳斯达克E-mini", "投机净多"),
+                       ("CFTC_VIX投机净多", "VIX", "投机净多"), ("CFTC美元指数投机净多", "美元指数", "投机净多"),
+                       ("CFTC美债10年投机净多", "美债10年", "投机净多"))]
+    + [S("比特币(美元)", "btc_daily", "close", date="日期", mode="us"),
+       S("成交额前5%占比%", "market_breadth", "成交额前5%占比%", note="大盘拥挤度的自算版：成交额最大的前 5% 个股占全市场成交额的比例")]
     # ---- 政府網站的政策新聞數（週末、休市日的新聞算進下一個交易日；沒有新聞的日子是 0，不是沿用前一天）
     + [S("政策新闻数", "policy_news", None, cols=["相关度"], fn=lambda d: pd.Series(1.0, index=d.index), agg="count",
          maxage=None, note="国务院、证监会、人行、财政部、发改委、外管局当天发布的新闻则数"),

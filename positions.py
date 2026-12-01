@@ -9,6 +9,7 @@
   · 會員名稱有 `(代客)`／`（代客）`／`(自营)` 等後綴，括號全形半形也不一致；比對時去掉後綴。
 """
 import re
+import time
 
 import pandas as pd
 
@@ -81,10 +82,34 @@ def summarize_cffex(rank_df, parties=PARTIES, varieties=CFFEX_VARIETIES):
 EXCHANGES = {"shfe": "futures_rank_table_shfe", "czce": "futures_rank_table_czce", "dce": "futures_rank_table_dce"}
 
 
+def _retry(fn, tries=3):
+    """交易所網站偶爾直接斷線：等一下重試，仍失敗才丟錯（逐期資料會記成失敗、下次再補）"""
+    err = None
+    for i in range(tries):
+        try:
+            return fn()
+        except (ConnectionError, TimeoutError, OSError) as e:
+            err = e
+            time.sleep(3 * (i + 1))
+    raise err
+
+
 def fetch_rank(exchange, date):
     """某交易所某天（YYYY-MM-DD）的前 20 名會員持倉，彙總成每個品種一列；沒資料回傳 None"""
     import akshare as ak
-    df = getattr(ak, EXCHANGES[exchange])(date=date.replace("-", ""))
+    df = _retry(lambda: getattr(ak, EXCHANGES[exchange])(date=date.replace("-", "")))
     if df is None or len(df) == 0:
         return None
     return aggregate(df)
+
+
+BOND_VARIETIES = ("T", "TF", "TS", "TL")
+
+
+def fetch_cffex_bond(date):
+    """中金所國債期貨（2 年 TS、5 年 TF、10 年 T、30 年 TL）某天前 20 名會員持倉彙總"""
+    import akshare as ak
+    df = _retry(lambda: ak.futures_rank_table_cffex(date=date.replace("-", "")))
+    if df is None or len(df) == 0:
+        return None
+    return aggregate(df[df["variety"].isin(BOND_VARIETIES)])

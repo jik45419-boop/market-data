@@ -149,3 +149,14 @@ breadth.update(store3, con3, tmp / "work", log=lambda *_: None)
 c3 = con3.execute("select * from market_breadth order by 期間").fetchall()
 assert c3 == a, "換檔名後結果不同"
 print("最新包中途換檔名：通過")
+
+# 成交額集中度（大盤擁擠度自算版）：每天都有、在 0～100 之間；舊的表沒有這一欄時整張重算
+cc = con.execute('select "成交额前5%占比%" from market_breadth').fetchall()
+assert len(cc) == len(D) and all(x[0] is not None and 0 < x[0] <= 100 for x in cc), cc[:3]
+con4 = sqlite3.connect(tmp / "d.db")
+con4.execute('create table market_breadth("期間" text, "腾落线ADL" integer)')
+con4.execute("insert into market_breadth values('2020-01-02', 123)")
+con4.commit()
+n4 = breadth.update(store, con4, tmp / "work", log=lambda *_: None)
+assert n4 == len(D) and "成交额前5%占比%" in [r[1] for r in con4.execute("pragma table_info(market_breadth)")], n4
+print("成交額集中度與舊表重算：通過")
