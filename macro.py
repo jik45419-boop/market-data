@@ -30,6 +30,7 @@ warnings.filterwarnings("ignore")
 import pandas as pd  # noqa: E402
 import requests  # noqa: E402
 
+import cftc_official  # noqa: E402
 import positions  # noqa: E402
 
 TZ = timezone(timedelta(hours=8))
@@ -931,12 +932,25 @@ DATASETS = [
     ("index_changes", "指数成分股调入／调出纪录（沪深300、中证500、上证50）", "国家队社保", "由每月成分股快照计算",
         lambda: index_changes(), "生效日取 BaoStock 的成分更新日；被动资金会在生效日前后被迫买卖"),
     # ---------------- 12 政策與大事件（放最後：要用上面抓到的上證指數計算市場反應）
-    ("commodity_rank_shfe", "上期所前 20 名会员持仓（每品种每日：多单、空单合计、净多单、多空比）", "衍生品", "上海期货交易所",
-        ("day", "2023-01-03", lambda d: positions.fetch_rank("shfe", d), 2), "金、银、铜、铝、螺纹钢等 22 个品种；原油 SC（能源中心）不在这个表"),
-    ("commodity_rank_czce", "郑商所前 20 名会员持仓（每品种每日：多单、空单合计、净多单、多空比）", "衍生品", "郑州商品交易所",
-        ("day", "2023-01-03", lambda d: positions.fetch_rank("czce", d), 2), "PTA、甲醇、白糖、棉花、玻璃等 22 个品种"),
     ("commodity_rank_dce", "大商所前 20 名会员持仓（每品种每日：多单、空单合计、净多单、多空比）", "衍生品", "大连商品交易所",
-        ("day", "2023-01-03", lambda d: positions.fetch_rank("dce", d), 2), "铁矿石、豆粕、焦煤等；该站走 HTTP，开发环境连不到，GitHub 上才知道行不行"),
+        ("day", "2023-01-03", lambda d: positions.fetch_rank("dce", d), 2, 200), "铁矿石、豆粕、焦煤等；该站走 HTTP，开发环境连不到，GitHub 上才知道行不行"),
+    ("commodity_rank_shfe", "上期所前 20 名会员持仓（每品种每日：多单、空单合计、净多单、多空比）", "衍生品", "上海期货交易所",
+        ("day", "2023-01-03", lambda d: positions.fetch_rank("shfe", d), 2, 200), "金、银、铜、铝、螺纹钢等 22 个品种；原油 SC（能源中心）不在这个表"),
+    ("commodity_rank_czce", "郑商所前 20 名会员持仓（每品种每日：多单、空单合计、净多单、多空比）", "衍生品", "郑州商品交易所",
+        ("day", "2023-01-03", lambda d: positions.fetch_rank("czce", d), 2, 200), "PTA、甲醇、白糖、棉花、玻璃等 22 个品种"),
+    ("cffex_bond_rank", "国债期货前 20 名会员持仓（TS 2 年、TF 5 年、T 10 年、TL 30 年：多单、空单合计、净多单、多空比）", "衍生品", "中国金融期货交易所",
+        ("day", "2020-01-02", lambda d: positions.fetch_cffex_bond(d), 2, 250), "TL 30 年 2023 年才上市"),
+    ("cftc_official", "美国 CFTC 官方持仓（黄金、白银、铜、WTI、标普与纳指期货、VIX、美元指数、欧元、日元、美债、比特币：投机与商业的多空）", "海外",
+        "CFTC cftc.gov", ("year", "2006", lambda y: cftc_official.fetch_year(y), 1), "每周二的持仓，周五公布；比金十那份新，也多了美股期指与 VIX"),
+    ("btc_daily", "比特币日线（美元）", "海外", "Coinbase", lambda: btc_daily(), "风险偏好的参考；2015 年起"),
+    ("fin_report", "上市公司业绩报表（每季每股：营收、净利、ROE、每股收益等）", "个股财报", "东方财富", ("quarter", "2020-03-31",
+        lambda d: ak().stock_yjbb_em(date=_q(d)), 2, 8), "约 5,000～6,000 家／季；公布期间一直有新增，近两季每次重抓"),
+    ("fin_forecast", "上市公司业绩预告（每季每股）", "个股财报", "东方财富", ("quarter", "2020-03-31",
+        lambda d: ak().stock_yjyg_em(date=_q(d)), 2, 8), "预告的方向、幅度、原因"),
+    ("dividend_plan", "上市公司分红送配（每个报告期）", "个股财报", "东方财富", ("quarter", "2020-03-31",
+        lambda d: ak().stock_fhps_em(date=_q(d)), 2, 8), "现金分红比例、股息率、送转比例"),
+    ("lhb_detail", "龙虎榜上榜明细（每日）", "资金面", "东方财富", ("day", "2024-01-02",
+        lambda d: ak().stock_lhb_detail_em(start_date=_q(d), end_date=_q(d)), 3, 300), "上榜原因、龙虎榜净买额；2024 年起"),
     ("cffex_summary", "股指期货前 20 名会员多空彙总（IF/IH/IC/IM 的多单、空单、净多单、多空比；中信、国泰君安等会员的净多单）", "衍生品",
         "由 cffex_rank 计算", lambda: cffex_summary(), "只看得到进入前 20 名的会员；已排除「合计」列"),
     ("daily_panel", "日资料合并宽表（一天一列、约 100 个指标，对齐 A 股交易日；欧美收盘已往后挪一天；月季资料依公布日沿用）", "日资料合并",
@@ -951,6 +965,28 @@ EVENTS_CSV = Path(__file__).resolve().parent / "events.csv"
 
 
 _RUN_CON = None
+
+
+def btc_daily():
+    """Coinbase 公開 API：日 K，每次最多 300 根，分段往前抓到 2015"""
+    rows, end = [], today()
+    from datetime import timedelta as td
+    while end.year >= 2015:
+        start = end - td(days=299)
+        r = http_get("https://api.exchange.coinbase.com/products/BTC-USD/candles",
+                     {"granularity": 86400, "start": start.isoformat() + "T00:00:00Z", "end": end.isoformat() + "T23:59:59Z"}, timeout=30)
+        data = r.json()
+        if not data:
+            if end.year < 2016:
+                break
+        rows += data
+        end = start - td(days=1)
+        time.sleep(0.4)
+    if not rows:
+        raise RuntimeError("Coinbase 沒有回傳資料")
+    d = pd.DataFrame(rows, columns=["t", "low", "high", "open", "close", "volume"])
+    d["日期"] = pd.to_datetime(d["t"], unit="s").dt.strftime("%Y-%m-%d")
+    return d.drop(columns="t").drop_duplicates("日期").sort_values("日期").reset_index(drop=True)
 
 
 def cffex_summary():
@@ -1271,7 +1307,9 @@ def run_full(con, ds):
 
 
 def run_periodic(con, ds):
-    sid, name, cat, src, (unit, start, fn, refresh), note = ds
+    sid, name, cat, src, spec, note = ds
+    unit, start, fn, refresh = spec[:4]
+    cap = spec[4] if len(spec) > 4 else None          # 每次執行最多補幾期（避免一個慢的來源吃光整次的時間）
     plist = {"quarter": quarter_ends, "day": trade_days, "year": years, "month": sw_months,
              "mstart": month_starts, "quarter+": quarter_ends_cur}[unit](start)
     done = {r[0] for r in con.execute("select period from _progress where id=?", (sid,))}
@@ -1282,7 +1320,7 @@ def run_periodic(con, ds):
     n_ok = n_fail = 0
     err = None
     for p in todo:
-        if out_of_time():
+        if out_of_time() or (cap is not None and n_ok + n_fail >= cap):
             break
         try:
             try:

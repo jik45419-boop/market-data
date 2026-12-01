@@ -75,6 +75,9 @@ def daily_stats(df):
         ok = df[f"hi{n}"].notna()
         df[f"nh{n}"] = (ok & (df["hfq"] >= df[f"hi{n}"] - 1e-9)).astype(int)
         df[f"nl{n}"] = (ok & (df["hfq"] <= df[f"lo{n}"] + 1e-9)).astype(int)
+    # 成交額集中度（即「大盤擁擠度」的自算版）：當天成交額最大的前 5% 個股，占全市場成交額的比例
+    rk = df.groupby("date")["amount"].rank(pct=True, method="first")
+    df["amt_top"] = df["amount"].where(rk > 0.95, 0)
     g = df.groupby("date")
     out = pd.DataFrame({
         "交易家数": g.size(),
@@ -83,6 +86,7 @@ def daily_stats(df):
         "涨幅≥5%家数": g["up5"].sum(), "跌幅≥5%家数": g["dn5"].sum(),
         "涨跌幅中位数%": g["chg"].median().round(3), "等权平均涨跌幅%": g["chg"].mean().round(3),
         "成交额(亿元)": (g["amount"].sum() / 1e8).round(2),
+        "成交额前5%占比%": (g["amt_top"].sum() / g["amount"].sum() * 100).round(2),
         "站上20日线%": (g["ab20"].mean() * 100).round(2), "站上60日线%": (g["ab60"].mean() * 100).round(2),
         "站上250日线%": (g["ab250"].mean() * 100).round(2),
         "60日新高家数": g["nh60"].sum(), "60日新低家数": g["nl60"].sum(),
@@ -122,6 +126,9 @@ def update(store, con, workdir, log=print, max_minutes=120):
         raise RuntimeError("Drive 上沒有 A 股數據包")
     has = con.execute("select 1 from sqlite_master where type='table' and name=?", (TABLE,)).fetchone()
     last, adl0 = None, 0
+    if has and "成交额前5%占比%" not in [r[1] for r in con.execute(f"pragma table_info({TABLE})")]:
+        con.execute(f"drop table {TABLE}")          # 舊版沒有這一欄：整張重算
+        has = None
     if has:
         r = con.execute(f'select max("期間") from {TABLE}').fetchone()
         last = r[0]

@@ -129,4 +129,18 @@ c3.commit(); c3.close()
 macro.DB = tmp / "etf2.db"
 f2 = macro.etf_flows().set_index("日期")
 assert f2.loc["2024-11-27", "估算净申购(亿元)"] == 20.0, f2
+# 14 每次執行最多補幾期（cap）：慢的來源不能吃光時間；沒補完的下次接著補
+macro.today = lambda: date(2026, 11, 28)
+calls = []
+
+
+def _src3(y):
+    calls.append(y)
+    return pd.DataFrame({"日期": [f"{y}-06-01"], "v": [1]})
+
+
+macro.run_periodic(con, ("t_cap", "測試", "分類", "來源", ("year", "2015", _src3, 1, 3), ""))
+assert len(calls) == 3, calls                                   # 2026 年（重抓最近 1 期）＋ 2 期歷史，到 3 期就停
+macro.run_periodic(con, ("t_cap", "測試", "分類", "來源", ("year", "2015", _src3, 1, 3), ""))
+assert len(set(calls)) >= 5, calls                              # 第二次接著往前補，不是重複抓同樣的
 print("資料品質測試通過")
