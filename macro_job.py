@@ -89,11 +89,15 @@ def main():
     gzip_file(DB, gz)
     store.upload(gz, "macro.db.gz")
     out = DATA / "export"
-    path, skipped = macro.export(DB, out)
-    store.upload(path, path.name, mimetype=XLSX_MIME)
-    for sid, _ in skipped:            # 太大放不進 Excel 的表，另存 CSV
-        f = out / f"{sid}.csv.gz"
-        store.upload(f, f.name)
+    try:        # Excel 匯出若出錯，資料庫已經上傳了，不要讓整個流程失敗；但要在紀錄裡看得到
+        path, skipped = macro.export(DB, out)
+        store.upload(path, path.name, mimetype=XLSX_MIME)
+        for sid, _ in skipped:            # 太大放不進 Excel 的表，另存 CSV
+            f = out / f"{sid}.csv.gz"
+            store.upload(f, f.name)
+    except Exception as e:  # noqa: BLE001
+        path = Path("（Excel 匯出失敗）")
+        print(f"::warning title=Excel 匯出失敗::{type(e).__name__}: {str(e)[:300]}", flush=True)
 
     con = sqlite3.connect(str(DB))
     errs = con.execute("select id, name, last_error from _datasets where last_error is not null").fetchall()

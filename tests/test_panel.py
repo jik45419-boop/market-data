@@ -102,4 +102,13 @@ m.close()
 path, _ = macro.export(tmp / "m.db", tmp / "out")
 sheets = load_workbook(path, read_only=True).sheetnames
 assert sheets[:3] == ["目录", "FRED代码对照", "面板欄位說明"] and sheets[3] == "daily_panel" and "cn_cpi" in sheets, sheets
+# 11 Excel 不接受的控制字元（業績預告原因文字裡出現過 \x01）：匯出前拿掉，不然整個匯出崩潰
+dirty = pd.DataFrame({"原因": ["受益于公司\x01增长\x0b预计", "正常文字", None], "數字": [1, 2, 3]})
+clean = macro._xl_clean(dirty)
+assert clean["原因"].tolist()[:2] == ["受益于公司增长预计", "正常文字"] and clean["數字"].tolist() == [1, 2, 3]
+m2 = macro.open_db(tmp / "m2.db")
+dirty.to_sql("fin_forecast", m2, index=False)
+macro.mark(m2, "fin_forecast", "業績預告", "分类", "来源", "整张", "", True)
+m2.close()
+macro.export(tmp / "m2.db", tmp / "out2")            # 沒有拿掉控制字元的話這裡會丟 IllegalCharacterError
 print(f"合併寬表測試通過：{len(P.SPECS)} 個指標")

@@ -143,4 +143,16 @@ macro.run_periodic(con, ("t_cap", "測試", "分類", "來源", ("year", "2015",
 assert len(calls) == 3, calls                                   # 2026 年（重抓最近 1 期）＋ 2 期歷史，到 3 期就停
 macro.run_periodic(con, ("t_cap", "測試", "分類", "來源", ("year", "2015", _src3, 1, 3), ""))
 assert len(set(calls)) >= 5, calls                              # 第二次接著往前補，不是重複抓同樣的
+# 15 今天（交易所還沒公布）失敗的那一期不算失敗；其他日子的失敗照算
+macro.today = lambda: date(2026, 12, 2)
+def _src_today(d):
+    if d >= "2026-12-02":
+        raise ValueError("今天還沒公布")
+    if d == "2026-12-01":
+        raise ConnectionError("連線被中斷")
+    return pd.DataFrame({"日期": [d], "v": [1]})
+macro.trade_days = lambda start: ["2026-11-30", "2026-12-01", "2026-12-02"]
+macro.run_periodic(con, ("t_today", "測試", "分类", "来源", ("day", "2026-11-30", _src_today, 0), ""))
+r = con.execute("select last_error from _datasets where id='t_today'").fetchone()[0]
+assert r and "2026-12-01" in r and "2026-12-02" not in r, r
 print("資料品質測試通過")
