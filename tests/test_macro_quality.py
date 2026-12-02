@@ -156,3 +156,16 @@ macro.run_periodic(con, ("t_today", "測試", "分类", "来源", ("day", "2026-
 r = con.execute("select last_error from _datasets where id='t_today'").fetchone()[0]
 assert r and "2026-12-01" in r and "2026-12-02" not in r, r
 print("資料品質測試通過")
+
+# 已移除的數據（大商所持倉）：舊的 _datasets 紀錄執行時會被清掉，不再出現在「這次有錯誤」
+import tempfile as _tf
+from pathlib import Path as _P
+_p = _P(_tf.mkdtemp()) / "r.db"
+_c = macro.open_db(_p)
+macro.mark(_c, "commodity_rank_dce", "x", "c", "s", "k", "", False, "err")
+_c.commit()
+_c.close()
+macro.run(only={"nonexistent"}, db=_p)
+_c = sqlite3.connect(_p)
+assert _c.execute("select count(*) from _datasets where id='commodity_rank_dce'").fetchone()[0] == 0
+print("已移除數據的紀錄清除：通過")
