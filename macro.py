@@ -764,6 +764,8 @@ def _q(d):        # 2024-09-30 → 20240930
     return d.replace("-", "")
 
 
+RETIRED = {"commodity_rank_dce"}          # 已移除的數據：舊的紀錄與資料表每次執行時清掉
+
 DATASETS = [
     # ---------------- 1 宏觀經濟
     ("cn_cpi", "CPI 居民消费价格", "宏观经济", "国家统计局（东方财富）", lambda: A().macro_china_cpi(), ""),
@@ -1377,6 +1379,10 @@ def run(only=None, budget_min=BUDGET_MIN, db=DB):
     _deadline = time.monotonic() + budget_min * 60
     con = open_db(db)
     _RUN_CON = con
+    for sid in RETIRED:
+        con.execute("delete from _datasets where id=?", (sid,))
+        con.execute(f'drop table if exists "{sid}"')
+    con.commit()
     ok = bad = 0
     sel = [d for d in DATASETS if not only or d[0] in only]
     post = [d for d in sel if d[0] in POST_IDS]                 # 要用到逐期數據的，最後才算
