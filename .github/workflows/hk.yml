@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
   push:
     branches: ["ccr-855b5788-g769w0"]     # 開發分支測試用
-    paths: ["hk_job.py", ".github/workflows/hk.yml", "requirements-hk.txt"]
+    paths: ["hk_job.py", "hk_signal.py", ".github/workflows/hk.yml", "requirements-hk.txt"]
 
 permissions:
   contents: read
