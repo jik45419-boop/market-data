@@ -17,6 +17,7 @@ import time
 import pandas as pd
 import requests
 
+import hk_signal
 from store import get_store
 
 FILE = "港股分析_全部股價_自動更新.csv"
@@ -25,7 +26,7 @@ DAILY = [("0700.HK", "騰訊 0700"), ("9988.HK", "阿里巴巴 9988"), ("7226.HK
          ("7552.HK", "南方兩倍做空恒科 7552"), ("3033.HK", "南方恒生科技ETF 3033"), ("^HSI", "恒生指數"),
          ("^NDX", "納斯達克100 (美國日期)"), ("TCEHY", "騰訊ADR TCEHY (美國日期)"),
          ("BABA", "阿里ADR BABA (美國日期,1股=8港股)"), ("KWEB", "KWEB 中概互聯網ETF (美國日期)"),
-         ("HKD=X", "美元兌港元")]
+         ("HKD=X", "美元兌港元"), ("^VIX", "VIX 恐慌指數 (美國日期)")]
 INTRA = [("0700.HK", "騰訊 0700"), ("9988.HK", "阿里巴巴 9988")]
 HF = "https://huggingface.co/datasets/Traders-Lab/TroveLedger/resolve/main/Stock/{s}/{s}.minutes.valid.parquet"
 UA = {"User-Agent": "Mozilla/5.0"}     # 完整的瀏覽器標頭反而會被 Yahoo 回 429
@@ -130,6 +131,11 @@ def main():
     summary = all_.groupby(["週期", "標的"])["時間_香港"].agg(["size", "min", "max"])
     print(summary.to_string(), flush=True)
     print(f"已上傳 {FILE}：{len(all_):,} 行，{os.path.getsize(path) / 1e6:.1f} MB", flush=True)
+    try:
+        hk_signal.run(all_, st, tmp)
+    except Exception as e:
+        fails.append(f"B＋ADR 訊號：{e}")
+        print(f"B＋ADR 訊號計算失敗：{e}", flush=True)
     if fails:
         print("以下項目這次沒有更新：\n" + "\n".join(fails), flush=True)
         if len(fails) == len(jobs):
