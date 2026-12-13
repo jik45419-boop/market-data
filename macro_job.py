@@ -17,6 +17,39 @@ DB = macro.DB
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
+SMALL_TABLES = ("daily_panel", "daily_panel_cols", "fred", "_datasets")
+SMALL_LIMIT = 9 * 1024 * 1024      # Drive 連接工具一次最多下載 10MB，留一點餘量
+
+
+def export_small(store):
+    """另存一份小檔 macro_small.db.gz（只有合併寬表、欄位說明、FRED 和數據清單），讓 Claude 能從 Drive 直接下載。
+    出錯只記警告，不影響主流程。超過 9MB 時先拿掉 FRED，還是太大就不上傳。"""
+    small = DATA / "macro_small.db"
+    gz = DATA / "macro_small.db.gz"
+    try:
+        for drop in ((), ("fred",)):
+            small.unlink(missing_ok=True)
+            con = sqlite3.connect(str(small))
+            con.execute("attach database ? as src", (str(DB),))
+            have = {r[0] for r in con.execute("select name from src.sqlite_master where type='table'")}
+            for t in SMALL_TABLES:
+                if t in have and t not in drop:
+                    con.execute(f'create table "{t}" as select * from src."{t}"')
+            con.commit()
+            con.execute("detach database src")
+            con.execute("vacuum")
+            con.close()
+            gzip_file(small, gz)
+            size = gz.stat().st_size
+            if size <= SMALL_LIMIT:
+                store.upload(gz, gz.name)
+                print(f"已上傳 {gz.name}（{size / 1e6:.1f} MB；{'不含 ' + '、'.join(drop) if drop else '含全部小表'}）", flush=True)
+                return
+        print(f"::warning title=小檔太大::{gz.name} 有 {size / 1e6:.1f} MB，超過 9MB，這次沒上傳", flush=True)
+    except Exception as e:  # noqa: BLE001
+        print(f"::warning title=小檔匯出失敗::{type(e).__name__}: {str(e)[:300]}", flush=True)
+
+
 def main():
     DATA.mkdir(parents=True, exist_ok=True)
     store = get_store()
@@ -88,6 +121,7 @@ def main():
 
     gzip_file(DB, gz)
     store.upload(gz, "macro.db.gz")
+    export_small(store)        # 給 Claude 讀的小檔（Drive 連接工具只能下載 10MB 以內）
     out = DATA / "export"
     try:        # Excel 匯出若出錯，資料庫已經上傳了，不要讓整個流程失敗；但要在紀錄裡看得到
         path, skipped = macro.export(DB, out)
